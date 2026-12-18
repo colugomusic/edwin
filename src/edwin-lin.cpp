@@ -30,10 +30,27 @@ static std::vector<entry> window_list_;
 static fn::frame app_frame_;
 static bool app_schedule_stop_ = false;
 
+// The connection to the X server. It's opened the first time it's needed. If that fails (DISPLAY isn't set, or the
+// server can't be reached) then it's tried again the next time a window is created, but not in process_messages(),
+// which is called far too often for that. (Like the rest of edwin, this is only used from one thread.)
+static Display* xdisplay_ = nullptr;
+static bool xdisplay_tried_ = false;
+
+static
+auto open_xdisplay() -> Display* {
+	if (!xdisplay_) {
+		xdisplay_       = XOpenDisplay(nullptr);
+		xdisplay_tried_ = true;
+	}
+	return xdisplay_;
+}
+
 static
 auto get_xdisplay() -> Display* {
-	static auto xdisplay = XOpenDisplay(nullptr);
-	return xdisplay;
+	if (!xdisplay_tried_) {
+		return open_xdisplay();
+	}
+	return xdisplay_;
 }
 
 static
@@ -48,7 +65,7 @@ auto get_window(Window xwindow) -> window* {
 
 auto create(window_config cfg) -> window* {
 	auto wnd = std::make_unique<window>();
-	const auto xdisplay = get_xdisplay();
+	const auto xdisplay = open_xdisplay();
 	if (!xdisplay) {
 		return nullptr;
 	}
@@ -189,6 +206,11 @@ auto on_client_message(const XEvent& event) -> void {
 
 auto process_messages() -> void {
 	const auto xdisplay = get_xdisplay();
+	if (!xdisplay) {
+		// There's no X display (DISPLAY isn't set, or the X server couldn't be reached), so there can't be any windows,
+		// and there are no messages for them.
+		return;
+	}
 	XEvent event;
 	while (XPending(xdisplay)) {
 		XNextEvent(xdisplay, &event);
