@@ -79,6 +79,52 @@ auto test_dpi_changed() -> void {
 	edwin::process_messages();
 }
 
+auto style(edwin::window* wnd) -> LONG_PTR {
+	return GetWindowLongPtr(edwin::get_hwnd(*wnd), GWL_STYLE);
+}
+
+auto client_size(edwin::window* wnd) -> SIZE {
+	RECT r = {};
+	GetClientRect(edwin::get_hwnd(*wnd), &r);
+	return {r.right - r.left, r.bottom - r.top};
+}
+
+// A window which can be resized has a sizing border and a maximize button; one which can't has neither. Changing it
+// keeps the client area the same size.
+auto test_resizable() -> void {
+	edwin::window_config cfg;
+	cfg.resizable = {true};
+	const auto made_resizable = make_window(cfg);
+	if (!made_resizable) { return; }
+	check((style(made_resizable) & WS_SIZEBOX) && (style(made_resizable) & WS_MAXIMIZEBOX), "a window made resizable has a sizing border and a maximize button");
+	edwin::destroy(made_resizable);
+	const auto wnd = make_window();
+	if (!wnd) { return; }
+	edwin::set(wnd, edwin::size{200, 100});
+	check(!(style(wnd) & WS_SIZEBOX) && !(style(wnd) & WS_MAXIMIZEBOX), "a window made not resizable has neither");
+	const auto before = client_size(wnd);
+	check(before.cx == 200 && before.cy == 100, "the client area is the size it was set to");
+	edwin::set(wnd, edwin::resizable{true});
+	check((style(wnd) & WS_SIZEBOX) && (style(wnd) & WS_MAXIMIZEBOX), "making it resizable gives it a sizing border and a maximize button");
+	auto after = client_size(wnd);
+	check(after.cx == 200 && after.cy == 100, "making it resizable doesn't change the size of its client area");
+	edwin::set(wnd, edwin::resizable{false});
+	check(!(style(wnd) & WS_SIZEBOX) && !(style(wnd) & WS_MAXIMIZEBOX), "making it not resizable takes them away again");
+	after = client_size(wnd);
+	check(after.cx == 200 && after.cy == 100, "making it not resizable doesn't change the size of its client area");
+	// A maximized window which is made not resizable is restored.
+	edwin::set(wnd, edwin::resizable{true});
+	edwin::set(wnd, edwin::visible{true});
+	ShowWindow(edwin::get_hwnd(*wnd), SW_MAXIMIZE);
+	check(IsZoomed(edwin::get_hwnd(*wnd)) != FALSE, "the window can be maximized");
+	edwin::set(wnd, edwin::resizable{false});
+	check(IsZoomed(edwin::get_hwnd(*wnd)) == FALSE, "a maximized window made not resizable is restored");
+	after = client_size(wnd);
+	check(after.cx == 200 && after.cy == 100, "to the size it was");
+	edwin::destroy(wnd);
+	edwin::process_messages();
+}
+
 } // namespace
 
 auto main(int argc, const char* argv[]) -> int {
@@ -86,6 +132,7 @@ auto main(int argc, const char* argv[]) -> int {
 	if      (test == "scale-unaware") { test_scale_unaware(); }
 	else if (test == "scale-aware")   { test_scale_aware(); }
 	else if (test == "dpi-changed")   { test_dpi_changed(); }
+	else if (test == "resizable")     { test_resizable(); }
 	else {
 		std::fprintf(stderr, "Unknown test '%.*s'\n", int(test.size()), test.data());
 		return EXIT_FAILURE;

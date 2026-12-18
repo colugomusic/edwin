@@ -175,12 +175,14 @@ auto get_wndclass() -> std::string_view {
 	return wndclass.lpszClassName;
 }
 
+// What a window which can be resized has which one which can't doesn't: a sizing border, and a maximize button.
+static constexpr auto RESIZABLE_STYLE = LONG_PTR{WS_SIZEBOX | WS_MAXIMIZEBOX};
+
 static
 auto make_style(edwin::resizable resizable) -> DWORD {
 	auto style = WS_OVERLAPPEDWINDOW;
 	if (!resizable.value) {
-		style &= ~WS_SIZEBOX;
-		style &= ~WS_MAXIMIZEBOX;
+		style &= ~RESIZABLE_STYLE;
 	}
 	return style;
 }
@@ -311,11 +313,26 @@ auto set(window* wnd, edwin::position position, edwin::size size) -> void {
 	set(wnd, size);
 }
 
+// The client area stays the same size (the sizing border makes the frame thicker.) A maximized window which can't be
+// resized any more is restored first: it would have no way back.
 auto set(window* wnd, edwin::resizable resizable) -> void {
-	auto style = GetWindowLongPtr(wnd->hwnd, GWL_STYLE);
-	style = resizable.value ? (style | WS_SIZEBOX) : (style & ~WS_SIZEBOX);
-	SetWindowLongPtr(wnd->hwnd, GWL_STYLE, style);
-	SetWindowPos(wnd->hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+	const auto has_style = (GetWindowLongPtr(wnd->hwnd, GWL_STYLE) & RESIZABLE_STYLE) == RESIZABLE_STYLE;
+	if (has_style == resizable.value) {
+		return;
+	}
+	if (!resizable.value && IsZoomed(wnd->hwnd)) {
+		ShowWindow(wnd->hwnd, SW_RESTORE);
+	}
+	// (Read after the restore, which changes it.)
+	const auto old_style = GetWindowLongPtr(wnd->hwnd, GWL_STYLE);
+	const auto new_style = resizable.value ? (old_style | RESIZABLE_STYLE) : (old_style & ~RESIZABLE_STYLE);
+	RECT client;
+	GetClientRect(wnd->hwnd, &client);
+	SetWindowLongPtr(wnd->hwnd, GWL_STYLE, new_style);
+	SetWindowPos(wnd->hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+	if (!IsZoomed(wnd->hwnd)) {
+		set(wnd, edwin::size{client.right - client.left, client.bottom - client.top});
+	}
 }
 
 auto set(window* wnd, edwin::size size) -> void {
