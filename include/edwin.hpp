@@ -13,6 +13,7 @@ struct frame_interval { std::chrono::milliseconds value = std::chrono::milliseco
 struct native_handle  { void* value = nullptr; };
 struct position       { int x = 0; int y = 0; }; 
 struct resizable      { bool value = false; };
+struct scale          { float value = 1.0f; };
 struct size           { int width = 0; int height = 0; }; 
 struct title          { std::string_view value; };
 struct rgba           { std::byte r, g, b, a; };
@@ -27,6 +28,7 @@ using frame              = void();
 using on_window_closed   = void();
 using on_window_resized  = void(edwin::size size);
 using on_window_resizing = void(edwin::size size);
+using on_scale_changed   = void(edwin::scale scale);
 } // sig
 
 namespace fn {
@@ -34,6 +36,7 @@ struct frame              { std::function<sig::frame> fn; };
 struct on_window_closed   { std::function<sig::on_window_closed> fn; };
 struct on_window_resized  { std::function<sig::on_window_resized> fn; };
 struct on_window_resizing { std::function<sig::on_window_resizing> fn; };
+struct on_scale_changed   { std::function<sig::on_scale_changed> fn; };
 } // fn
 
 // Any of these fields can be left defaulted.
@@ -42,6 +45,7 @@ struct window_config {
 	edwin::fn::on_window_closed on_closed;     // Function to call when the user closes the window.
 	edwin::fn::on_window_resized on_resized;   // Function to call after the user finishes resizing the window.
 	edwin::fn::on_window_resizing on_resizing; // Function to call while the user is resizing the window.
+	edwin::fn::on_scale_changed on_scale_changed; // Function to call when the window's scale changes (see get_scale.)
 	edwin::icon icon;                          // Icon to associate with the window, in 32-bit RGBA format.
 	edwin::native_handle parent;               // Native handle of the 'parent' window. Only relevant on Windows.
 	edwin::position position;                  // Initial position of the window.
@@ -62,6 +66,23 @@ struct window_config {
               // Also look at edwin-ext.hpp for platform-specific functions.
 [[nodiscard]] auto get_native_handle(const window& wnd) -> native_handle;
 
+              // Return the window's scale: how many of the display's pixels there are for each unit of size, compared
+              // with a display of the platform's standard density. Something drawn in the window (e.g. a plugin's
+              // editor) should be drawn this much bigger to look the right size. 1 means no scaling.
+              // Windows: the DPI of the window's monitor / 96. This only means anything if the process is per-monitor
+              //          DPI-aware (otherwise Windows scales the window itself, and the scale is always 1.) Sizes are in
+              //          physical pixels then.
+              //          on_scale_changed is called when the window moves to a monitor with a different DPI
+              //          (WM_DPICHANGED), before the window is given the size Windows suggests for it there.
+              // macOS:   the window's backingScaleFactor (device pixels per point.) Sizes are in points, which macOS
+              //          scales itself, so this is just for information.
+              //          on_scale_changed is called when the backing scale factor changes (e.g. the window moves to a
+              //          display with a different one.)
+              // Linux:   X11 has no scale for each window. This is the desktop's: the Xft.dpi X resource / 96 (the
+              //          setting which desktops and toolkits use for scaling), or 1 if it isn't set.
+              //          on_scale_changed is called for every window when it changes.
+[[nodiscard]] auto get_scale(const window& wnd) -> scale;
+
               // Set the icon for the window.
               // Windows: It will show up in the title bar.
               // Linux: I don't know if it works because my window manager doesn't actually have window icons.
@@ -78,6 +99,7 @@ struct window_config {
               auto set(window* wnd, fn::on_window_closed cb) -> void;
               auto set(window* wnd, fn::on_window_resized cb) -> void;
               auto set(window* wnd, fn::on_window_resizing cb) -> void;
+              auto set(window* wnd, fn::on_scale_changed cb) -> void;
 
               // How to process window messages.
               // This varies according the the stupidity of the platform.

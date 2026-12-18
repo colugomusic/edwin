@@ -16,6 +16,9 @@ struct window {
 	fn::on_window_closed on_window_closed;
 	fn::on_window_resized on_window_resized;
 	fn::on_window_resizing on_window_resizing;
+	fn::on_scale_changed on_scale_changed;
+	// What's watching for changes to the window's backing scale factor (see create.)
+	id scale_observer = nil;
 };
 
 } // edwin
@@ -84,17 +87,37 @@ auto create(window_config cfg) -> window* {
 	wnd->nswindow.wnd = wnd.get();
 	wnd->nsview       = [[NSView alloc] initWithFrame: rect];
 	[wnd->nswindow setContentView: wnd->nsview];
+	// The window's backing scale factor changes when it moves to a display with a different one. (Asked for through the
+	// notification center, not as a delegate method: the window isn't its own delegate.) It's retained until destroy,
+	// which removes it. (This file isn't compiled with ARC.)
+	const auto raw = wnd.get();
+	wnd->scale_observer = [[[NSNotificationCenter defaultCenter]
+		addObserverForName: NSWindowDidChangeBackingPropertiesNotification
+		object:             wnd->nswindow
+		queue:              nil
+		usingBlock:         ^(NSNotification*) {
+			if (raw->on_scale_changed.fn) {
+				raw->on_scale_changed.fn(get_scale(*raw));
+			}
+		}
+	] retain];
 	set(wnd.get(), cfg.title);
 	set(wnd.get(), cfg.resizable);
 	set(wnd.get(), cfg.visible);
 	set(wnd.get(), cfg.on_closed);
 	set(wnd.get(), cfg.on_resized);
 	set(wnd.get(), cfg.on_resizing);
+	set(wnd.get(), cfg.on_scale_changed);
 	return wnd.release();
 }
 
 auto destroy(window* wnd) -> void {
 	if (!wnd)          { return; }
+	if (wnd->scale_observer) {
+		[[NSNotificationCenter defaultCenter] removeObserver: wnd->scale_observer];
+		[wnd->scale_observer release];
+		wnd->scale_observer = nil;
+	}
 	if (wnd->nswindow) { [wnd->nswindow close]; }
 	if (wnd->nsview)   { [wnd->nsview release]; }
 	delete wnd;
@@ -110,6 +133,10 @@ auto get_nsview(const window& wnd) -> NSView* {
 
 auto get_nswindow(const window& wnd) -> NSWindow* {
 	return wnd.nswindow;
+}
+
+auto get_scale(const window& wnd) -> scale {
+	return {float([wnd.nswindow backingScaleFactor])};
 }
 
 auto set(window* wnd, edwin::icon icon) -> void {
@@ -174,6 +201,10 @@ auto set(window* wnd, fn::on_window_resized cb) -> void {
 
 auto set(window* wnd, fn::on_window_resizing cb) -> void {
 	wnd->on_window_resizing = cb;
+}
+
+auto set(window* wnd, fn::on_scale_changed cb) -> void {
+	wnd->on_scale_changed = cb;
 }
 
 auto process_messages() -> void {

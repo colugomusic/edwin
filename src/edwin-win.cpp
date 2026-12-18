@@ -15,7 +15,23 @@ struct window {
 	fn::on_window_closed on_closed;
 	fn::on_window_resized on_resized;
 	fn::on_window_resizing on_resizing;
+	fn::on_scale_changed on_scale_changed;
 };
+
+// The DPI which Windows calls 100% (a scale of 1.)
+static constexpr auto STANDARD_DPI = 96;
+
+static
+auto get_dpi(HWND hwnd) -> UINT {
+	// GetDpiForWindow says 96 for every window of a process which isn't DPI-aware (Windows scales them itself.)
+	const auto dpi = GetDpiForWindow(hwnd);
+	return dpi > 0 ? dpi : STANDARD_DPI;
+}
+
+static
+auto to_scale(UINT dpi) -> edwin::scale {
+	return {float(dpi) / float(STANDARD_DPI)};
+}
 
 static UINT_PTR app_timer_ = 0;
 static fn::frame app_frame_;
@@ -109,12 +125,31 @@ auto wm_exit_size_move(HWND hwnd, UINT msg, WPARAM w, LPARAM l) -> LRESULT {
 	return 0;
 }
 
+// The window has moved to a monitor with a different DPI (only a per-monitor DPI-aware process gets this.) Whoever
+// draws in it is told first, then the window is given the size which Windows suggests for it at the new DPI.
+static
+auto wm_dpi_changed(HWND hwnd, UINT msg, WPARAM w, LPARAM l) -> LRESULT {
+	if (const auto wnd = get_window(hwnd)) {
+		if (wnd->on_scale_changed.fn) {
+			wnd->on_scale_changed.fn(to_scale(LOWORD(w)));
+		}
+	}
+	// (The callback may have destroyed the window.)
+	if (IsWindow(hwnd)) {
+		if (const auto suggested = reinterpret_cast<const RECT*>(l)) {
+			SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, suggested->right - suggested->left, suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
+		}
+	}
+	return 0;
+}
+
 static
 auto CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) -> LRESULT {
 	switch (msg) {
 		case WM_CLOSE:         { return wm_close(hwnd, msg, w, l); }
 		case WM_CREATE:        { return wm_create(hwnd, msg, w, l); }
 		case WM_DESTROY:       { return wm_destroy(hwnd, msg, w, l); }
+		case WM_DPICHANGED:    { return wm_dpi_changed(hwnd, msg, w, l); }
 		case WM_ENTERSIZEMOVE: { return wm_enter_size_move(hwnd, msg, w, l); }
 		case WM_EXITSIZEMOVE:  { return wm_exit_size_move(hwnd, msg, w, l); }
 		case WM_SIZE:          { return wm_size(hwnd, msg, w, l); }
@@ -233,6 +268,7 @@ auto create(window_config cfg) -> window* {
 	set(wnd.get(), cfg.on_closed);
 	set(wnd.get(), cfg.on_resized);
 	set(wnd.get(), cfg.on_resizing);
+	set(wnd.get(), cfg.on_scale_changed);
 	set(wnd.get(), cfg.icon);
 	set(wnd.get(), cfg.visible);
 	return wnd.release();
@@ -250,6 +286,10 @@ auto get_native_handle(const window& wnd) -> native_handle {
 
 auto get_hwnd(const window& wnd) -> HWND {
 	return wnd.hwnd;
+}
+
+auto get_scale(const window& wnd) -> scale {
+	return to_scale(get_dpi(wnd.hwnd));
 }
 
 auto set(window* wnd, edwin::icon icon) -> void {
@@ -283,7 +323,8 @@ auto set(window* wnd, edwin::size size) -> void {
 	const auto style    = GetWindowLong(wnd->hwnd, GWL_STYLE);
 	const auto exstyle  = GetWindowLong(wnd->hwnd, GWL_EXSTYLE);
 	const auto has_menu = GetMenu(wnd->hwnd) != nullptr;
-	AdjustWindowRectEx(&rect, style, has_menu, exstyle);
+	// The frame is bigger at a higher DPI (in a DPI-aware process.)
+	AdjustWindowRectExForDpi(&rect, style, has_menu, exstyle, get_dpi(wnd->hwnd));
 	size.width = rect.right - rect.left;
 	size.height = rect.bottom - rect.top;
 	SetWindowPos(wnd->hwnd, nullptr, 0, 0, size.width, size.height, SWP_NOMOVE | SWP_NOZORDER);
@@ -307,6 +348,10 @@ auto set(window* wnd, fn::on_window_resized cb) -> void {
 
 auto set(window* wnd, fn::on_window_resizing cb) -> void {
 	wnd->on_resizing = cb;
+}
+
+auto set(window* wnd, fn::on_scale_changed cb) -> void {
+	wnd->on_scale_changed = cb;
 }
 
 auto process_messages() -> void {
