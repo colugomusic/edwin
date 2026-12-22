@@ -2,12 +2,13 @@
 
 #include "edwin.hpp"
 #include <stdexcept>
+#include <utility>
 
 namespace edwin {
 
 struct object {
 	object() = delete;
-	object(window_config cfg) : wnd_{create(cfg)} {
+	object(window_config cfg) : wnd_{create(std::move(cfg))} {
 		if (!wnd_) {
 			throw std::runtime_error("Failed to create window.");
 		}

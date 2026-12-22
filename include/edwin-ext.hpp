@@ -4,13 +4,18 @@
 
 #if defined(_WIN32) ////////////////////////////////////////////////////////
 
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
-#include <Windows.h>
+#endif
+#include <windows.h>
 
 namespace edwin {
 
 [[nodiscard]] auto get_hwnd(const window& w) -> HWND;
+[[nodiscard]] auto make_owner(HWND hwnd) -> owner;
 
 } // edwin
 
@@ -23,6 +28,7 @@ namespace edwin {
 namespace edwin {
 
 [[nodiscard]] auto get_xwindow(const window& w) -> Window;
+[[nodiscard]] auto make_owner(Window xwindow) -> owner;
 
 } // edwin
 
@@ -36,6 +42,7 @@ namespace edwin {
 
 [[nodiscard]] auto get_nsview(const window& w) -> NSView*;
 [[nodiscard]] auto get_nswindow(const window& w) -> NSWindow*;
+[[nodiscard]] auto make_owner(NSWindow* nswindow) -> owner;
 
 } // edwin
 
